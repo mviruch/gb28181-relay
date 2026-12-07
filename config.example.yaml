@@ -2,6 +2,10 @@
 #   cp config.example.yaml config.yaml
 #   go run ./cmd/relay -config config.yaml
 
+bdrtc:
+  address: "http://127.0.0.1:8088" # bdrtc HTTP base, no trailing path
+  token: "replace-me"              # identify query param
+
 listen:
   host: "0.0.0.0"
   port: 5060
@@ -18,6 +22,7 @@ devices:
   # devices[].name → DeviceInfo <DeviceName>/<Name>（设备级显示名，如 relay-cam-1）；空则用 deviceId
   - deviceId: "34020000001320000001"
     name: "relay-cam-1"
+    vid: 10001 # vehicle id sent as vin
     sip:
       host: "192.168.1.10"          # upper platform SIP host
       port: 5060
@@ -31,16 +36,19 @@ devices:
     channels:
       # channelId: unique within this device only; may repeat under other devices
       # channels[].name → Catalog 通道 Item <Name>（通道显示名，如 ch1-flv；勿填设备名）；空则用 channelId
+      # camera: camera_front | camera_left | camera_right | camera_rear
+      # FLV URL is fetched from bdrtc at INVITE time (startLiveOneCamera)
       - channelId: "34020000001320000001"
         name: "ch1-flv"
-        flvUrl: "http://127.0.0.1:8080/live/cam1.live.flv"
+        camera: camera_front
       - channelId: "34020000001320000002"
         name: "ch2-flv"
-        flvUrl: "http://127.0.0.1:8080/live/cam2.live.flv"
+        camera: camera_rear
 
   # Example: second device registering to a different upper platform
   # - deviceId: "34020000001320000011"
   #   name: "relay-cam-2"
+  #   vid: 10002
   #   sip:
   #     host: "10.0.0.20"
   #     port: 5060
@@ -51,4 +59,4 @@ devices:
   #   channels:
   #     - channelId: "34020000001320000011"
   #       name: "only-ch"
-  #       flvUrl: "http://127.0.0.1:8080/live/cam3.live.flv"
+  #       camera: camera_left

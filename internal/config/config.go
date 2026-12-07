@@ -10,9 +10,16 @@ import (
 
 // Config is the top-level YAML configuration.
 type Config struct {
+	BDRtc   BDRtcConfig    `yaml:"bdrtc"`
 	Listen  ListenConfig   `yaml:"listen"`
 	ZLM     ZLMConfig      `yaml:"zlm"`
 	Devices []DeviceConfig `yaml:"devices"`
+}
+
+// BDRtcConfig is the HTTP API used to open a vehicle camera and obtain an FLV URL.
+type BDRtcConfig struct {
+	Address string `yaml:"address"`
+	Token   string `yaml:"token"`
 }
 
 type ListenConfig struct {
@@ -30,6 +37,7 @@ type ZLMConfig struct {
 
 type DeviceConfig struct {
 	DeviceID string          `yaml:"deviceId"`
+	Vid      int             `yaml:"vid"`
 	Name     string          `yaml:"name"`
 	SIP      DeviceSIPConfig `yaml:"sip"`
 	Channels []ChannelConfig `yaml:"channels"`
@@ -51,7 +59,9 @@ type DeviceSIPConfig struct {
 type ChannelConfig struct {
 	ChannelID string `yaml:"channelId"`
 	Name      string `yaml:"name"`
-	FLVURL    string `yaml:"flvUrl"`
+	// Camera is the bdrtc cameraType: camera_front | camera_left | camera_right | camera_rear.
+	// The FLV URL is fetched at INVITE time, not stored here.
+	Camera string `yaml:"camera"`
 }
 
 // Load reads and validates a YAML config file.
@@ -126,6 +136,12 @@ func (c *Config) applyDefaults() {
 }
 
 func (c *Config) validate() error {
+	if c.BDRtc.Address == "" {
+		return fmt.Errorf("bdrtc.address is required")
+	}
+	if c.BDRtc.Token == "" {
+		return fmt.Errorf("bdrtc.token is required")
+	}
 	if c.ZLM.API == "" {
 		return fmt.Errorf("zlm.api is required")
 	}
@@ -141,6 +157,9 @@ func (c *Config) validate() error {
 			return fmt.Errorf("duplicate deviceId %q", d.DeviceID)
 		}
 		seenDev[d.DeviceID] = struct{}{}
+		if d.Vid == 0 {
+			return fmt.Errorf("devices[%d].vid is required", i)
+		}
 		if d.SIP.Host == "" {
 			return fmt.Errorf("devices[%d].sip.host is required", i)
 		}
@@ -163,8 +182,8 @@ func (c *Config) validate() error {
 			if ch.ChannelID == "" {
 				return fmt.Errorf("devices[%d].channels[%d].channelId is required", i, j)
 			}
-			if ch.FLVURL == "" {
-				return fmt.Errorf("devices[%d].channels[%d].flvUrl is required", i, j)
+			if !validCamera(ch.Camera) {
+				return fmt.Errorf("devices[%d].channels[%d].camera must be camera_front|camera_left|camera_right|camera_rear", i, j)
 			}
 			if _, ok := seenCh[ch.ChannelID]; ok {
 				return fmt.Errorf("devices[%d]: duplicate channelId %q", i, ch.ChannelID)
@@ -173,6 +192,15 @@ func (c *Config) validate() error {
 		}
 	}
 	return nil
+}
+
+func validCamera(s string) bool {
+	switch s {
+	case "camera_front", "camera_left", "camera_right", "camera_rear":
+		return true
+	default:
+		return false
+	}
 }
 
 // ListenAddr returns host:port for SIP bind.

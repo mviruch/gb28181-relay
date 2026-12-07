@@ -16,7 +16,10 @@ func main() {
 	cfgPath := flag.String("config", "config.yaml", "path to YAML config")
 	flag.Parse()
 
-	log := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	log := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
+		AddSource: true,
+		Level:     slog.LevelInfo,
+	}))
 	slog.SetDefault(log)
 
 	cfg, err := config.Load(*cfgPath)

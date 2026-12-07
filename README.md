@@ -10,7 +10,7 @@
 - 心跳 `Keepalive`（MESSAGE Notify）
 - `Catalog` / `DeviceInfo` / `DeviceStatus`：查询 MESSAGE 先空 200，再主动 MESSAGE 上报；Catalog 按 UDP MTU 多包分页（同 SN / SumNum，DeviceList 分片）
 - 实时 `INVITE` 点播（Play）+ `BYE` 清理 ZLM 推流/代理
-- 每设备可指向不同上级；每设备多通道；通道 = `channelId` + `flvUrl`
+- 每设备可指向不同上级；每设备多通道；通道 = `channelId` + 镜头方向。点播时向 bdrtc `startLiveOneCamera` 取 FLV，再交给 ZLM 拉流
 
 ## 明确不做（首版）
 
@@ -36,6 +36,7 @@ internal/config/     # YAML
 internal/sipua/      # 每设备注册循环 + MESSAGE/INVITE/BYE
 internal/catalog/    # Catalog/Keepalive/DeviceInfo 组装
 internal/zlm/        # ZLM HTTP API 客户端
+internal/bdrtc/      # 向 bdrtc 按 vid + 镜头方向取 FLV
 internal/session/    # 点播会话与清理
 config.example.yaml
 ```
@@ -43,7 +44,7 @@ config.example.yaml
 ## 怎么跑
 
 1. 部署并启动 ZLMediaKit，记下 HTTP API 地址与 `secret`。
-2. 准备可拉的 HTTP-FLV（或 ZLM 已支持的其它拉流 URL）。
+2. 准备可访问的 bdrtc（`bdrtc.address` / `bdrtc.token`），以及每台车的 `vid`。
 3. 配置：
 
 ```bash
@@ -70,11 +71,12 @@ SIGINT / SIGTERM 会注销设备并清理会话。
 
 点播成功时大致顺序：
 
-1. `addStreamProxy`：`url=<flvUrl>` → `vhost/app/stream`
-2. 根据 INVITE SDP：
+1. `POST /bd/startLiveOneCamera?identify=&vin=&cameraType=` 取 `data.flv`
+2. `addStreamProxy`：`url=<flv>` → `vhost/app/stream`
+3. 根据 INVITE SDP：
    - UDP 或 TCP `setup:passive`（平台等设备连）→ `startSendRtp`
    - TCP `setup:active`（平台主动连设备）→ `startSendRtpPassive`
-3. `BYE` / 失败 → `stopSendRtp` + `delStreamProxy`
+4. `BYE` / 失败 → `stopSendRtp` + `delStreamProxy`
 
 `stream` 命名：`{channelId}_{callId前缀}`。
 
@@ -90,6 +92,9 @@ SIGINT / SIGTERM 会注销设备并清理会话。
 - `devices[].name`：DeviceInfo 显示名（空→`deviceId`）
 - `devices[].channels[]`：`channelId` + `flvUrl` + `name`（Catalog Item 显示名；空→`channelId`）
 - **channelId 作用域**：仅在**同一 device 内**唯一；**允许**不同设备复用相同 `channelId`。`deviceId` 仍全局唯一。SIP 解析优先 `deviceId`（Request-URI / To）；若 URI user 仅为 channelId 且多设备共享该 id，则**不匹配**（打 warn），避免静默绑到错误设备——平台应尽量用 `sip:{deviceId}@…` 点播
+- `bdrtc.address` / `bdrtc.token`：打开镜头的 HTTP API；`token` 作为 query `identify`
+- `devices[].vid`：车辆编号，作为 query `vin`
+- `devices[].channels[]`：`channelId` + `camera`（`camera_front` / `camera_left` / `camera_right` / `camera_rear`）+ `name`（Catalog Item 显示名；空→`channelId`）。FLV 不写在配置里，点播时现取
 
 ## 联调注意（REGISTER 400）
 

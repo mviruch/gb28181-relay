@@ -9,6 +9,7 @@ import (
 	"github.com/emiago/sipgo"
 	"github.com/emiago/sipgo/sip"
 
+	"github.com/mviruch/gb28181-relay/internal/bdrtc"
 	"github.com/mviruch/gb28181-relay/internal/config"
 	"github.com/mviruch/gb28181-relay/internal/session"
 	"github.com/mviruch/gb28181-relay/internal/zlm"
@@ -33,6 +34,7 @@ func NewRuntime(cfg *config.Config, log *slog.Logger) (*Runtime, error) {
 	if log == nil {
 		log = slog.Default()
 	}
+	bdrtc.Init(cfg.BDRtc.Address, cfg.BDRtc.Token)
 	z := zlm.New(cfg.ZLM.API, cfg.ZLM.Secret, cfg.ZLM.VHost, cfg.ZLM.App)
 	ua, err := sipgo.NewUA(
 		sipgo.WithUserAgent("gb28181-relay"),

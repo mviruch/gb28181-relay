@@ -9,6 +9,7 @@ import (
 	"github.com/emiago/sipgo/sip"
 	"github.com/mickeyzzc/gb28181-go/manscdp"
 
+	"github.com/mviruch/gb28181-relay/internal/bdrtc"
 	"github.com/mviruch/gb28181-relay/internal/catalog"
 	"github.com/mviruch/gb28181-relay/internal/session"
 )
@@ -158,8 +159,15 @@ func (r *Runtime) onInvite(req *sip.Request, tx sip.ServerTransaction) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	if err := r.zlm.AddStreamProxy(ctx, stream, ch.FLVURL); err != nil {
-		r.log.Error("addStreamProxy", "err", err, "url", ch.FLVURL)
+	live, err := bdrtc.StartLiveStream(ctx, dev.cfg.Vid, bdrtc.CameraDirection(ch.Camera))
+	if err != nil {
+		r.log.Error("startLiveStream", "err", err, "vid", dev.cfg.Vid, "camera", ch.Camera, "channel", ch.ChannelID)
+		_ = dlg.Respond(503, "Service Unavailable", nil)
+		return
+	}
+
+	if err := r.zlm.AddStreamProxy(ctx, stream, live.Flv); err != nil {
+		r.log.Error("addStreamProxy", "err", err, "url", live.Flv)
 		_ = dlg.Respond(503, "Service Unavailable", nil)
 		return
 	}
@@ -223,6 +231,7 @@ func (r *Runtime) onInvite(req *sip.Request, tx sip.ServerTransaction) {
 		"dst", fmt.Sprintf("%s:%d", offer.MediaIP, offer.MediaPort),
 		"localPort", localPort,
 		"stream", stream,
+		"flv", live.Flv,
 	)
 }
 

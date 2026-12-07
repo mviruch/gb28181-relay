@@ -1,0 +1,57 @@
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+
+version: '3'
+
+vars:
+  BIN: bin/relay
+  PKG: ./cmd/relay
+  CONFIG: '{{.CONFIG | default "config.yaml"}}'
+
+tasks:
+  default:
+    desc: 编译 relay
+    cmds:
+      - task: build
+
+  build:
+    desc: 编译到 bin/relay
+    cmds:
+      - mkdir -p bin
+      - go build -o {{.BIN}} {{.PKG}}
+    sources:
+      - '**/*.go'
+      - go.mod
+      - go.sum
+    generates:
+      - '{{.BIN}}'
+
+  build:linux:
+    desc: 交叉编译 linux/amd64
+    vars:
+      GOARCH: '{{.GOARCH | default "amd64"}}'
+      LINUX_BIN: bin/relay-linux-{{.GOARCH | default "amd64"}}
+    cmds:
+      - mkdir -p bin
+      - CGO_ENABLED=0 GOOS=linux GOARCH={{.GOARCH}} go build -o {{.LINUX_BIN}} {{.PKG}}
+    sources:
+      - '**/*.go'
+      - go.mod
+      - go.sum
+    generates:
+      - '{{.LINUX_BIN}}'
+
+  run:
+    desc: 编译并按配置启动
+    deps: [build]
+    cmds:
+      - '{{.BIN}} -config {{.CONFIG}}'
+
+  dev:
+    desc: go run 启动
+    cmds:
+      - go run {{.PKG}} -config {{.CONFIG}}
+
+  clean:
+    desc: 删除编译产物
+    cmds:
+      - rm -rf bin
