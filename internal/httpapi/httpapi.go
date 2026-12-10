@@ -13,6 +13,8 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/gin-gonic/gin"
+
 	"github.com/mviruch/gb28181-relay/internal/config"
 	"github.com/mviruch/gb28181-relay/internal/devmgr"
 )
@@ -30,11 +32,19 @@ func New(mgr *devmgr.Manager, log *slog.Logger) *Server {
 }
 
 func (s *Server) Handler() http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/devices", s.list)
-	mux.HandleFunc("POST /api/devices", s.add)
-	mux.HandleFunc("DELETE /api/devices/{deviceId}", s.remove)
-	return mux
+	// Release mode: no startup debug banner (gin.New has no access logger either).
+	gin.SetMode(gin.ReleaseMode)
+	r := gin.New()
+	// Match net/http ServeMux routing: no trailing-slash redirect, 405 for a
+	// known path with the wrong method, and keep encoded slashes (%2F) inside
+	// one path segment.
+	r.RedirectTrailingSlash = false
+	r.HandleMethodNotAllowed = true
+	r.UseEscapedPath = true
+	r.GET("/api/devices", s.list)
+	r.POST("/api/devices", s.add)
+	r.DELETE("/api/devices/:deviceId", s.remove)
+	return r
 }
 
 // deviceDTO mirrors the YAML device fields. Passwords are never returned.
@@ -69,6 +79,8 @@ func toDTO(v devmgr.DeviceView) deviceDTO {
 	}
 }
 
+// writeJSON uses encoding/json directly (not gin's c.JSON) so the body bytes,
+// including the trailing newline, stay identical to the previous implementation.
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(code)
@@ -79,7 +91,8 @@ func writeErr(w http.ResponseWriter, code int, msg string) {
 	writeJSON(w, code, map[string]string{"error": msg})
 }
 
-func (s *Server) list(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) list(c *gin.Context) {
+	w := c.Writer
 	views := s.mgr.List()
 	out := make([]deviceDTO, 0, len(views))
 	for _, v := range views {
@@ -88,9 +101,10 @@ func (s *Server) list(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"devices": out})
 }
 
-func (s *Server) add(w http.ResponseWriter, r *http.Request) {
+func (s *Server) add(c *gin.Context) {
+	w := c.Writer
 	var dev config.DeviceConfig
-	dec := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
+	dec := json.NewDecoder(io.LimitReader(c.Request.Body, 1<<20))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&dev); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
@@ -113,8 +127,9 @@ func (s *Server) add(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, toDTO(view))
 }
 
-func (s *Server) remove(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("deviceId")
+func (s *Server) remove(c *gin.Context) {
+	w := c.Writer
+	id := c.Param("deviceId")
 	if id == "" {
 		writeErr(w, http.StatusBadRequest, "deviceId is required")
 		return
