@@ -5,6 +5,7 @@ go 1.26.0
 require (
 	github.com/eclipse/paho.mqtt.golang v1.5.2
 	github.com/emiago/sipgo v1.7.1
+	github.com/go-co-op/gocron/v2 v2.23.2
 	github.com/go-resty/resty/v2 v2.17.2
 	github.com/mickeyzzc/gb28181-go v0.15.1
 	golang.org/x/text v0.44.0
@@ -12,7 +13,6 @@ require (
 )
 
 require (
-	github.com/go-co-op/gocron/v2 v2.23.2 // indirect
 	github.com/gobwas/httphead v0.1.0 // indirect
 	github.com/gobwas/pool v0.2.1 // indirect
 	github.com/gobwas/ws v1.3.2 // indirect

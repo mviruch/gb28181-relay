@@ -2,9 +2,11 @@ package sipua
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/emiago/sipgo"
 	"github.com/emiago/sipgo/sip"
@@ -27,6 +29,10 @@ type Runtime struct {
 	dialog  *sipgo.DialogServerCache
 	devices map[string]*DeviceUA // deviceId -> ua
 	mu      sync.RWMutex
+
+	dlgMu   sync.Mutex
+	dialogs map[string]*trackedDialog // callID -> dialog
+
 }
 
 // NewRuntime wires SIP stack + per-device UAs.
@@ -70,6 +76,7 @@ func NewRuntime(cfg *config.Config, log *slog.Logger) (*Runtime, error) {
 		server:  server,
 		dialog:  sipgo.NewDialogServerCache(client, contact),
 		devices: make(map[string]*DeviceUA),
+		dialogs: make(map[string]*trackedDialog),
 	}
 	for _, dcfg := range cfg.Devices {
 		d := newDeviceUA(dcfg, cfg.Listen.PublicHost, cfg.Listen.Port, client, log)
@@ -82,7 +89,8 @@ func NewRuntime(cfg *config.Config, log *slog.Logger) (*Runtime, error) {
 	return r, nil
 }
 
-// Start listens for SIP and runs per-device register loops.
+// Start listens for SIP. Devices are NOT registered here — call
+// DeviceOnline after the vehicle MQTT presence becomes online.
 func (r *Runtime) Start(ctx context.Context) error {
 	addr := r.cfg.ListenAddr()
 	transports := map[string]struct{}{}
@@ -101,11 +109,16 @@ func (r *Runtime) Start(ctx context.Context) error {
 			}
 		}()
 	}
-	for _, d := range r.devices {
-		dev := d
-		go dev.RunRegisterLoop(ctx)
-	}
 	<-ctx.Done()
+	r.mu.RLock()
+	devs := make([]*DeviceUA, 0, len(r.devices))
+	for _, d := range r.devices {
+		devs = append(devs, d)
+	}
+	r.mu.RUnlock()
+	for _, d := range devs {
+		d.StopRegister(true) // process exit: unregister if we had registered
+	}
 	r.sess.CloseAll(context.Background())
 	return ctx.Err()
 }
@@ -116,6 +129,103 @@ func (r *Runtime) Close() error {
 		return r.ua.Close()
 	}
 	return nil
+}
+
+type trackedDialog struct {
+	deviceID string
+	callID   string
+	dlg      *sipgo.DialogServerSession
+}
+
+// DeviceIDByVid returns the configured deviceId for a monitor vid key ("%03d").
+func (r *Runtime) DeviceIDByVid(vidKey string) (string, bool) {
+	for _, d := range r.cfg.Devices {
+		if fmt.Sprintf("%03d", d.Vid) == vidKey {
+			return d.DeviceID, true
+		}
+	}
+	return "", false
+}
+
+// DeviceOnline starts REGISTER for the device mapped from monitor vid key.
+func (r *Runtime) DeviceOnline(ctx context.Context, vidKey string) {
+	dev := r.deviceByVid(vidKey)
+	if dev == nil {
+		r.log.Warn("online: unknown vid", "vid", vidKey)
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	dev.StartRegister(ctx)
+}
+
+// DeviceOffline sends SIP BYE on all active INVITE dialogs for the device.
+// It does not unregister. If there is no media dialog, it logs and skips.
+// REGISTER keepalive is stopped without Expires:0 so we do not pretend BYE is unregister.
+func (r *Runtime) DeviceOffline(vidKey string) {
+	dev := r.deviceByVid(vidKey)
+	if dev == nil {
+		r.log.Warn("offline: unknown vid", "vid", vidKey)
+		return
+	}
+	dev.StopRegister(false)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	r.ByeDevice(ctx, dev.cfg.DeviceID)
+}
+
+func (r *Runtime) deviceByVid(vidKey string) *DeviceUA {
+	deviceID, ok := r.DeviceIDByVid(vidKey)
+	if !ok {
+		return nil
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.devices[deviceID]
+}
+
+func (r *Runtime) trackDialog(deviceID, callID string, dlg *sipgo.DialogServerSession) {
+	if callID == "" || dlg == nil {
+		return
+	}
+	r.dlgMu.Lock()
+	defer r.dlgMu.Unlock()
+	r.dialogs[callID] = &trackedDialog{deviceID: deviceID, callID: callID, dlg: dlg}
+}
+
+func (r *Runtime) untrackDialog(callID string) {
+	r.dlgMu.Lock()
+	defer r.dlgMu.Unlock()
+	delete(r.dialogs, callID)
+}
+
+// ByeDevice sends outbound SIP BYE for every tracked INVITE dialog of deviceID,
+// then cleans the media session. No dialog → skip + log (cannot invent a BYE).
+func (r *Runtime) ByeDevice(ctx context.Context, deviceID string) {
+	r.dlgMu.Lock()
+	list := make([]*trackedDialog, 0)
+	for _, td := range r.dialogs {
+		if td.deviceID == deviceID {
+			list = append(list, td)
+		}
+	}
+	r.dlgMu.Unlock()
+
+	if len(list) == 0 {
+		r.log.Info("offline BYE skipped: no active INVITE dialog", "deviceId", deviceID)
+		return
+	}
+	for _, td := range list {
+		if err := td.dlg.Bye(ctx); err != nil {
+			r.log.Warn("outbound BYE failed", "deviceId", deviceID, "callId", td.callID, "err", err)
+		} else {
+			r.log.Info("outbound BYE sent", "deviceId", deviceID, "callId", td.callID)
+		}
+		_ = td.dlg.Close()
+		r.untrackDialog(td.callID)
+		r.sess.Remove(ctx, td.callID)
+	}
 }
 
 // lookupByRequestURI resolves the DeviceUA for an inbound MESSAGE/INVITE.
