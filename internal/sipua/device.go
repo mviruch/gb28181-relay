@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -29,6 +30,11 @@ type DeviceUA struct {
 	regOK   atomic.Bool
 	callID  string
 	fromTag string
+
+	regMu       sync.Mutex
+	regCancel   context.CancelFunc
+	regDone     chan struct{}
+	registering bool
 }
 
 func newDeviceUA(dev config.DeviceConfig, publicHost string, listenPort int, client *sipgo.Client, log *slog.Logger) *DeviceUA {
@@ -105,8 +111,9 @@ func (d *DeviceUA) transport() string {
 	return strings.ToUpper(d.cfg.SIP.Transport)
 }
 
-// RunRegisterLoop keeps REGISTER + Keepalive alive until ctx is done.
-func (d *DeviceUA) RunRegisterLoop(ctx context.Context) {
+// runRegisterLoop keeps REGISTER + keepalive alive until ctx is done.
+// It does not unregister on exit; callers use StopRegister(true) for that.
+func (d *DeviceUA) runRegisterLoop(ctx context.Context) {
 	backoff := time.Second
 	for {
 		if err := ctx.Err(); err != nil {
@@ -144,7 +151,6 @@ func (d *DeviceUA) RunRegisterLoop(ctx context.Context) {
 			case <-ctx.Done():
 				reRegTimer.Stop()
 				kaTicker.Stop()
-				_ = d.unregister(context.Background())
 				return
 			case <-reRegTimer.C:
 				alive = false

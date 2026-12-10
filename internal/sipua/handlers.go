@@ -223,6 +223,7 @@ func (r *Runtime) onInvite(req *sip.Request, tx sip.ServerTransaction) {
 		LocalPort: localPort,
 		ProxyKey:  true,
 	})
+	r.trackDialog(dev.cfg.DeviceID, callID, dlg)
 	r.log.Info("INVITE 200",
 		"deviceId", dev.cfg.DeviceID,
 		"channel", ch.ChannelID,
@@ -252,6 +253,7 @@ func (r *Runtime) onBye(req *sip.Request, tx sip.ServerTransaction) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	r.untrackDialog(callID)
 	r.sess.Remove(ctx, callID)
 	r.log.Info("BYE cleaned", "callId", callID)
 }

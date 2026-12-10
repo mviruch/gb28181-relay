@@ -12,27 +12,47 @@ listen:
   # Address put into Contact / SDP c= line (must be reachable by upper platforms)
   publicHost: "192.168.1.100"
 
+# Device management HTTP API (no auth):
+#   GET /api/devices   POST /api/devices   DELETE /api/devices/{deviceId}
+#   GET /api/platforms POST /api/platforms DELETE /api/platforms/{id}
+http:
+  addr: "0.0.0.0:18080"
+
+# MQTT broker for vehicle online detection (topics remote_control_state_{vid}).
+# mqtt.broker is required: the program exits at startup if it is empty.
+# username/password are optional; set them only if the broker requires auth.
+mqtt:
+  broker: "tcp://127.0.0.1:1883"
+  # username: ""
+  # password: ""
+
 zlm:
   api: "http://127.0.0.1:80"
   secret: "035c73f7-bb6b-4889-a715-d9eb2d1925cc"
   vhost: "__defaultVhost__"
   app: "gb28181"
 
+# Upper GB28181 platforms. Devices reference one platform by id.
+platforms:
+  - id: "p1"
+    host: "192.168.1.10"          # upper platform SIP host
+    port: 5060
+    serverId: "34020000002000000001"  # also REGISTER Request-URI user (sip:serverId@domain)
+    domain: "3402000000"
+    transport: "udp"              # udp | tcp
+    expires: 3600
+    keepalive: 60
+    password: "12345678"          # shared digest password for devices on this platform
+
 devices:
   # devices[].name → DeviceInfo <DeviceName>/<Name>（设备级显示名，如 relay-cam-1）；空则用 deviceId
+  # devices[].platform → platforms[].id（一个设备只对应一个平台）
+  # devices[].username：digest user，空则用 deviceId
+  # devices[].password：可选，覆盖 platforms[].password
   - deviceId: "34020000001320000001"
+    platform: "p1"
     name: "relay-cam-1"
     vid: 10001 # vehicle id sent as vin
-    sip:
-      host: "192.168.1.10"          # upper platform SIP host
-      port: 5060
-      serverId: "34020000002000000001"  # also REGISTER Request-URI user (sip:serverId@domain)
-      domain: "3402000000"
-      username: "34020000001320000001"  # digest user; defaults to deviceId
-      password: "12345678"
-      transport: "udp"              # udp | tcp
-      expires: 3600
-      keepalive: 60
     channels:
       # channelId: unique within this device only; may repeat under other devices
       # channels[].name → Catalog 通道 Item <Name>（通道显示名，如 ch1-flv；勿填设备名）；空则用 channelId
@@ -47,15 +67,9 @@ devices:
 
   # Example: second device registering to a different upper platform
   # - deviceId: "34020000001320000011"
+  #   platform: "p2"
   #   name: "relay-cam-2"
   #   vid: 10002
-  #   sip:
-  #     host: "10.0.0.20"
-  #     port: 5060
-  #     serverId: "34020000002000000011"
-  #     domain: "3402000000"
-  #     password: "another-secret"
-  #     transport: "tcp"
   #   channels:
   #     - channelId: "34020000001320000011"
   #       name: "only-ch"
