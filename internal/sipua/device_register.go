@@ -34,7 +34,6 @@ func (d *DeviceUA) StopRegister(doUnregister bool) {
 	d.regMu.Lock()
 	cancel := d.regCancel
 	done := d.regDone
-	wasOK := d.regOK.Load()
 	d.regMu.Unlock()
 
 	if cancel != nil {
@@ -43,7 +42,9 @@ func (d *DeviceUA) StopRegister(doUnregister bool) {
 	if done != nil {
 		<-done
 	}
-	if doUnregister && wasOK {
+	// Read regOK after the loop exited so a REGISTER that succeeded just
+	// before cancellation is still unregistered.
+	if doUnregister && d.regOK.Load() {
 		_ = d.unregister(context.Background())
 	}
 }

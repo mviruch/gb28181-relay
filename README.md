@@ -86,9 +86,11 @@ SIGINT / SIGTERM 会注销设备并清理会话。
 
 - `listen.publicHost`：写入 Contact / 应答 SDP `c=`，须上级可达
 - 出站 Via 带 `;rport`（NAT）；Contact/SDP 仍用 `listen.publicHost`
-- `devices[].sip`：上级 `host/port/serverId/domain`、密码、`transport: udp|tcp`
+- `platforms[]`：上级平台，`id` + `host/port/serverId/domain`、`transport: udp|tcp`、`expires/keepalive`、共享 `password`
+- `devices[].platform`：引用 `platforms[].id`，一个设备只对应一个平台；`devices[].username`（空→`deviceId`）和可选 `devices[].password`（覆盖平台密码）留在设备上。旧的 `devices[].sip` 内嵌写法不再支持，加载会报错
+- `devices[]` 可以为空
+- `http.addr`：设备管理 HTTP 接口监听地址，默认 `0.0.0.0:18080`，无鉴权
 - **REGISTER Request-URI** = `sip:{serverId}@{domain}`（LiveGBS / 常见国标上级）；**From/To** = `sip:{deviceId}@{domain}`。勿把设备 ID 放进 Request-URI，否则易被回 **400 Bad Request**
-- `registerId` 已忽略（保留字段仅为兼容旧 YAML）
 - `devices[].name`：DeviceInfo 显示名（空→`deviceId`）
 - `devices[].channels[]`：`channelId` + `flvUrl` + `name`（Catalog Item 显示名；空→`channelId`）
 - **channelId 作用域**：仅在**同一 device 内**唯一；**允许**不同设备复用相同 `channelId`。`deviceId` 仍全局唯一。SIP 解析优先 `deviceId`（Request-URI / To）；若 URI user 仅为 channelId 且多设备共享该 id，则**不匹配**（打 warn），避免静默绑到错误设备——平台应尽量用 `sip:{deviceId}@…` 点播
@@ -139,6 +141,16 @@ Load 时 `applyDefaults` 也会把空 name 填成 id；Catalog/DeviceInfo 组装
 - 未应答 `SUBSCRIBE`（Catalog 订阅 / 移动位置等）
 - INVITE 鉴权、SSRC 自生成策略、ZLM 拉流就绪等待（`getMediaList` 轮询）可加强
 - 无自动化联调测试（需真实/模拟上级 + ZLM）
+
+## 设备管理 HTTP 接口
+
+无鉴权。增删会写回 `-config` 指定的配置文件（临时文件 + rename，只改 `devices[]` 块，保留注释和其它段落）；写盘失败时内存不变，返回 500。
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/devices` | 列出设备，含 `regOK`（最近一次 REGISTER 是否成功）、`registering`（注册循环是否在跑）、`vehicleOnline`（车辆 MQTT 是否在线）；不返回密码 |
+| POST | `/api/devices` | 添加设备，JSON 字段同 YAML：`deviceId`、`platform`、`vid`、`name`、`username`、`password`、`channels`。重复 deviceId / vid → 409。添加后不立即注册 |
+| DELETE | `/api/devices/{deviceId}` | 删除设备；若曾注册成功则发 REGISTER Expires:0，并对活动 INVITE 发 BYE、清媒体 |
 
 ## License
 
