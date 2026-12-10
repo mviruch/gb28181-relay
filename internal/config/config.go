@@ -14,6 +14,7 @@ type Config struct {
 	Listen ListenConfig `yaml:"listen"`
 	HTTP   HTTPConfig   `yaml:"http"`
 	ZLM    ZLMConfig    `yaml:"zlm"`
+	MQTT   MQTTConfig   `yaml:"mqtt"`
 
 	Platforms []PlatformConfig `yaml:"platforms"`
 	Devices   []DeviceConfig   `yaml:"devices"`
@@ -22,6 +23,13 @@ type Config struct {
 // HTTPConfig is the device-management HTTP API listener (no auth).
 type HTTPConfig struct {
 	Addr string `yaml:"addr"` // default 0.0.0.0:18080
+}
+
+// MQTTConfig is the broker used by the vehicle-online monitor.
+type MQTTConfig struct {
+	Broker   string `yaml:"broker"`             // e.g. tcp://127.0.0.1:1883; required
+	Username string `yaml:"username,omitempty"` // optional; auth is used if username or password is set
+	Password string `yaml:"password,omitempty"` // optional
 }
 
 // DefaultHTTPAddr is used when http.addr is empty.
@@ -267,6 +275,9 @@ func (c *Config) validate() error {
 	}
 	if c.ZLM.API == "" {
 		return fmt.Errorf("zlm.api is required")
+	}
+	if strings.TrimSpace(c.MQTT.Broker) == "" {
+		return fmt.Errorf("mqtt.broker is required")
 	}
 	seenPlat := map[string]struct{}{}
 	for i, p := range c.Platforms {

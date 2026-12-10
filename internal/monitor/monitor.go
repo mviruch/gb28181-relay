@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mviruch/gb28181-relay/internal/config"
 	"github.com/mviruch/gb28181-relay/internal/gmqt"
 )
 
@@ -20,21 +21,33 @@ type Monitor struct {
 	subMu sync.Mutex // 串行动态订阅和重连重订
 	vids  map[string]time.Time
 	cli   gmqt.Client
+	mqtt  config.MQTTConfig
 }
 
-func New() *Monitor {
-	return &Monitor{vids: make(map[string]time.Time)}
+// New creates a monitor that connects to the broker in cfg (see Connect).
+func New(cfg config.MQTTConfig) *Monitor {
+	return &Monitor{vids: make(map[string]time.Time), mqtt: cfg}
 }
 
+func (v *Monitor) options() []gmqt.Option {
+	opts := []gmqt.Option{
+		gmqt.BaseOpt(),
+		gmqt.WithBroker(v.mqtt.Broker),
+		gmqt.WithBasicClientID("gb28181-relay"),
+		gmqt.WithOnConnect(v.onConnect),
+		gmqt.WithMessageHandler(v.onMessage),
+	}
+	if v.mqtt.Username != "" || v.mqtt.Password != "" {
+		opts = append(opts, gmqt.WithAuth(v.mqtt.Username, v.mqtt.Password))
+	}
+	return opts
+}
+
+// Connect blocks until the MQTT broker is connected. main refuses to start when
+// mqtt.broker is empty, so this does not wait forever on a missing broker.
 func (v *Monitor) Connect() {
 	v.once.Do(func() {
-		v.cli = gmqt.BlockUntilConnected(
-			gmqt.BaseOpt(),
-			gmqt.WithBroker(""),
-			gmqt.WithBasicClientID("gb28181-relay"),
-			gmqt.WithOnConnect(v.onConnect),
-			gmqt.WithMessageHandler(v.onMessage),
-		)
+		v.cli = gmqt.BlockUntilConnected(v.options()...)
 	})
 }
 

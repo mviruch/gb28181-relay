@@ -18,6 +18,14 @@ listen:
 http:
   addr: "0.0.0.0:18080"
 
+# MQTT broker for vehicle online detection (topics remote_control_state_{vid}).
+# mqtt.broker is required: the program exits at startup if it is empty.
+# username/password are optional; set them only if the broker requires auth.
+mqtt:
+  broker: "tcp://127.0.0.1:1883"
+  # username: ""
+  # password: ""
+
 zlm:
   api: "http://127.0.0.1:80"
   secret: "035c73f7-bb6b-4889-a715-d9eb2d1925cc"

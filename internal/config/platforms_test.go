@@ -6,6 +6,9 @@ import (
 )
 
 const platCfg = `
+mqtt:
+  broker: "tcp://127.0.0.1:1883"
+
 bdrtc:
   address: "http://b"
   token: "t"
@@ -82,5 +85,35 @@ func TestParse_DuplicateVid(t *testing.T) {
 func TestExampleConfigLoads(t *testing.T) {
 	if _, err := Load("../../config.example.yaml"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestParse_MQTTBrokerRequired(t *testing.T) {
+	for _, repl := range []string{"", "mqtt:\n", "mqtt:\n  broker: \"\"\n", "mqtt:\n  broker: \"  \"\n"} {
+		src := strings.Replace(platCfg, "mqtt:\n  broker: \"tcp://127.0.0.1:1883\"\n", repl, 1)
+		if src == platCfg {
+			t.Fatal("fixture mqtt block not replaced")
+		}
+		if _, err := Parse([]byte(src)); err == nil || !strings.Contains(err.Error(), "mqtt.broker is required") {
+			t.Fatalf("repl %q: want mqtt.broker required, got %v", repl, err)
+		}
+	}
+}
+
+func TestParse_MQTTAuthOptional(t *testing.T) {
+	cfg, err := Parse([]byte(platCfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MQTT.Broker != "tcp://127.0.0.1:1883" || cfg.MQTT.Username != "" || cfg.MQTT.Password != "" {
+		t.Fatalf("mqtt: %+v", cfg.MQTT)
+	}
+	src := strings.Replace(platCfg, "  broker: \"tcp://127.0.0.1:1883\"\n", "  broker: \"tcp://127.0.0.1:1883\"\n  username: \"u\"\n  password: \"p\"\n", 1)
+	cfg, err = Parse([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MQTT.Username != "u" || cfg.MQTT.Password != "p" {
+		t.Fatalf("mqtt auth: %+v", cfg.MQTT)
 	}
 }

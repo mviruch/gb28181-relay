@@ -10,6 +10,9 @@ import (
 
 const sample = `# top comment
 
+mqtt:
+  broker: "tcp://127.0.0.1:1883"
+
 bdrtc:
   address: "http://127.0.0.1:8088"
   token: "t"

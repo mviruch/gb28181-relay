@@ -54,7 +54,7 @@ func main() {
 		"zlm", cfg.ZLM.API,
 	)
 
-	m := monitor.New()
+	m := monitor.New(cfg.MQTT)
 	vids := make([]string, 0, len(cfg.Devices))
 	for _, dev := range cfg.Devices {
 		vid := sipua.VidKey(dev.Vid)

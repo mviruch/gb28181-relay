@@ -19,6 +19,11 @@ import (
 )
 
 const baseCfg = `# header comment
+mqtt:
+  broker: "tcp://127.0.0.1:1883"
+  username: "mu"
+  password: "mqtt-secret"
+
 bdrtc:
   address: "http://b"
   token: "t"
@@ -66,7 +71,7 @@ func setup(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = rt.Close() })
-	mon := monitor.New()
+	mon := monitor.New(cfg.MQTT)
 	_ = mon.AddVehicle(sipua.VidKey(1))
 	tr := presence.New(presence.Hooks{})
 	tr.Seed(sipua.VidKey(1))
@@ -391,5 +396,94 @@ func TestPlatforms_DeleteReferencedRejected(t *testing.T) {
 	}
 	if !e.rt.HasDevice("D1") {
 		t.Fatal("device removed")
+	}
+}
+
+// mqttSection returns the top-level mqtt: block (key line plus indented lines).
+func mqttSection(raw string) string {
+	lines := strings.Split(raw, "\n")
+	for i, l := range lines {
+		if l != "mqtt:" {
+			continue
+		}
+		j := i + 1
+		for j < len(lines) && (lines[j] == "" || strings.HasPrefix(lines[j], " ")) {
+			j++
+		}
+		return strings.Join(lines[i:j], "\n")
+	}
+	return ""
+}
+
+// Adding and deleting devices/platforms through HTTP must leave mqtt: byte-identical
+// and a fresh config.Load (what a restart does) must see both the change and mqtt.
+func TestPersist_KeepsMQTTSection(t *testing.T) {
+	e := setup(t)
+	want := mqttSection(readCfg(t, e))
+	if !strings.Contains(want, "mqtt-secret") {
+		t.Fatalf("fixture has no mqtt section: %q", want)
+	}
+	check := func(step string) {
+		t.Helper()
+		if got := mqttSection(readCfg(t, e)); got != want {
+			t.Fatalf("%s: mqtt section changed:\nbefore %q\nafter  %q", step, want, got)
+		}
+		cfg, err := config.Load(e.cfg)
+		if err != nil {
+			t.Fatalf("%s: reload: %v", step, err)
+		}
+		if cfg.MQTT.Broker != "tcp://127.0.0.1:1883" || cfg.MQTT.Username != "mu" || cfg.MQTT.Password != "mqtt-secret" {
+			t.Fatalf("%s: mqtt after reload: %+v", step, cfg.MQTT)
+		}
+	}
+	steps := []struct {
+		name, method, path, body string
+		want                     int
+	}{
+		{"add device", "POST", "/api/devices", newDev, 201},
+		{"add platform", "POST", "/api/platforms", newPlat, 201},
+		{"delete device", "DELETE", "/api/devices/D2", "", 200},
+		{"delete platform", "DELETE", "/api/platforms/p2", "", 200},
+	}
+	for _, st := range steps {
+		if code, body := do(t, st.method, e.srv.URL+st.path, st.body); code != st.want {
+			t.Fatalf("%s: %d %s", st.name, code, body)
+		}
+		check(st.name)
+	}
+	cfg, err := config.Load(e.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Devices) != 1 || len(cfg.Platforms) != 1 {
+		t.Fatalf("final: devices=%d platforms=%d", len(cfg.Devices), len(cfg.Platforms))
+	}
+}
+
+// A device/platform added through HTTP is in the -config file and loads on restart.
+func TestPersist_AddedDeviceAndPlatformSurviveReload(t *testing.T) {
+	e := setup(t)
+	if code, body := do(t, "POST", e.srv.URL+"/api/platforms", newPlat); code != 201 {
+		t.Fatalf("add platform: %d %s", code, body)
+	}
+	dev := `{"deviceId":"D9","platform":"p2","vid":9,"channels":[{"channelId":"c1","camera":"camera_rear"}]}`
+	if code, body := do(t, "POST", e.srv.URL+"/api/devices", dev); code != 201 {
+		t.Fatalf("add device: %d %s", code, body)
+	}
+	cfg, err := config.Load(e.cfg) // same call main uses at startup
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cfg.Platform("p2"); !ok {
+		t.Fatalf("p2 not in reloaded config: %+v", cfg.Platforms)
+	}
+	found := false
+	for _, d := range cfg.Devices {
+		if d.DeviceID == "D9" && d.Platform == "p2" && d.SIP.Host == "10.0.0.2" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("D9 not in reloaded config: %+v", cfg.Devices)
 	}
 }
