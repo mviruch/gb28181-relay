@@ -352,3 +352,25 @@ func validCamera(s string) bool {
 func (c *Config) ListenAddr() string {
 	return fmt.Sprintf("%s:%d", c.Listen.Host, c.Listen.Port)
 }
+
+// ApplyPlatformDefaults fills port/transport/expires/keepalive/domain defaults
+// for one platform (same rules as Load).
+func ApplyPlatformDefaults(p *PlatformConfig) { applyPlatformDefaults(p) }
+
+// ValidatePlatform checks one platform's own fields (id, host, serverId,
+// transport). Defaults should be applied first.
+func ValidatePlatform(p *PlatformConfig) error {
+	if p.ID == "" {
+		return fmt.Errorf("platform id is required")
+	}
+	if p.Host == "" {
+		return fmt.Errorf("platform %q: host is required", p.ID)
+	}
+	if p.ServerID == "" {
+		return fmt.Errorf("platform %q: serverId is required", p.ID)
+	}
+	if p.Transport != "udp" && p.Transport != "tcp" {
+		return fmt.Errorf("platform %q: transport must be udp|tcp", p.ID)
+	}
+	return nil
+}

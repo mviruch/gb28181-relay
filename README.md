@@ -144,13 +144,16 @@ Load 时 `applyDefaults` 也会把空 name 填成 id；Catalog/DeviceInfo 组装
 
 ## 设备管理 HTTP 接口
 
-无鉴权。增删会写回 `-config` 指定的配置文件（临时文件 + rename，只改 `devices[]` 块，保留注释和其它段落）；写盘失败时内存不变，返回 500。
+无鉴权。增删会写回 `-config` 指定的配置文件（临时文件 + rename，只改对应的 `devices[]` / `platforms[]` 块，保留注释和其它段落）；写盘失败时内存不变，返回 500。
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
 | GET | `/api/devices` | 列出设备，含 `regOK`（最近一次 REGISTER 是否成功）、`registering`（注册循环是否在跑）、`vehicleOnline`（车辆 MQTT 是否在线）；不返回密码 |
 | POST | `/api/devices` | 添加设备，JSON 字段同 YAML：`deviceId`、`platform`、`vid`、`name`、`username`、`password`、`channels`。重复 deviceId / vid → 409。添加后不立即注册 |
 | DELETE | `/api/devices/{deviceId}` | 删除设备；若曾注册成功则发 REGISTER Expires:0，并对活动 INVITE 发 BYE、清媒体 |
+| GET | `/api/platforms` | 列出 `platforms[]`（读配置文件，含默认值）；不返回密码 |
+| POST | `/api/platforms` | 添加平台，JSON 字段同 YAML：`id`、`host`、`port`、`serverId`、`domain`、`transport`、`expires`、`keepalive`、`password`。缺 `id`/`host`/`serverId` 或 transport 非 udp/tcp → 400；重复 id → 409。写回 `platforms[]`，之后添加的设备可引用 |
+| DELETE | `/api/platforms/{id}` | 删除平台。不存在 → 404；仍有设备 `platform` 引用它 → 409 并列出这些 deviceId，不删设备、文件不变 |
 
 ## License
 

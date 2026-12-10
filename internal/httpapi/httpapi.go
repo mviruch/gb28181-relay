@@ -3,6 +3,9 @@
 //	GET    /api/devices
 //	POST   /api/devices
 //	DELETE /api/devices/{deviceId}
+//	GET    /api/platforms
+//	POST   /api/platforms
+//	DELETE /api/platforms/{id}
 package httpapi
 
 import (
@@ -44,6 +47,9 @@ func (s *Server) Handler() http.Handler {
 	r.GET("/api/devices", s.list)
 	r.POST("/api/devices", s.add)
 	r.DELETE("/api/devices/:deviceId", s.remove)
+	r.GET("/api/platforms", s.listPlatforms)
+	r.POST("/api/platforms", s.addPlatform)
+	r.DELETE("/api/platforms/:id", s.removePlatform)
 	return r
 }
 
@@ -144,6 +150,116 @@ func (s *Server) remove(c *gin.Context) {
 		return
 	}
 	s.log.Info("http device removed", "deviceId", id)
+	writeJSON(w, http.StatusOK, map[string]string{"deleted": id})
+}
+
+// platformDTO mirrors the YAML platform fields minus password.
+type platformDTO struct {
+	ID        string `json:"id"`
+	Host      string `json:"host"`
+	Port      int    `json:"port"`
+	ServerID  string `json:"serverId"`
+	Domain    string `json:"domain"`
+	Transport string `json:"transport"`
+	Expires   int    `json:"expires"`
+	Keepalive int    `json:"keepalive"`
+}
+
+func toPlatformDTO(p config.PlatformConfig) platformDTO {
+	return platformDTO{
+		ID: p.ID, Host: p.Host, Port: p.Port, ServerID: p.ServerID,
+		Domain: p.Domain, Transport: p.Transport, Expires: p.Expires, Keepalive: p.Keepalive,
+	}
+}
+
+func (s *Server) listPlatforms(c *gin.Context) {
+	w := c.Writer
+	plats, err := s.mgr.Platforms()
+	if err != nil {
+		s.log.Error("http list platforms", "err", err)
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	out := make([]platformDTO, 0, len(plats))
+	for _, p := range plats {
+		out = append(out, toPlatformDTO(p))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"platforms": out})
+}
+
+// platformReq is the POST body: YAML platform fields. Numbers are pointers so
+// a quoted number or wrong type is rejected instead of silently coerced.
+type platformReq struct {
+	ID        string `json:"id"`
+	Host      string `json:"host"`
+	Port      *int   `json:"port"`
+	ServerID  string `json:"serverId"`
+	Domain    string `json:"domain"`
+	Transport string `json:"transport"`
+	Expires   *int   `json:"expires"`
+	Keepalive *int   `json:"keepalive"`
+	Password  string `json:"password"`
+}
+
+func (s *Server) addPlatform(c *gin.Context) {
+	w := c.Writer
+	var req platformReq
+	dec := json.NewDecoder(io.LimitReader(c.Request.Body, 1<<20))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+	p := config.PlatformConfig{
+		ID: req.ID, Host: req.Host, ServerID: req.ServerID, Domain: req.Domain,
+		Transport: req.Transport, Password: req.Password,
+	}
+	if req.Port != nil {
+		p.Port = *req.Port
+	}
+	if req.Expires != nil {
+		p.Expires = *req.Expires
+	}
+	if req.Keepalive != nil {
+		p.Keepalive = *req.Keepalive
+	}
+	added, err := s.mgr.AddPlatform(p)
+	if err != nil {
+		switch {
+		case errors.Is(err, devmgr.ErrDuplicatePlatform):
+			writeErr(w, http.StatusConflict, err.Error())
+		case errors.Is(err, devmgr.ErrPlatformInvalid):
+			writeErr(w, http.StatusBadRequest, err.Error())
+		default:
+			s.log.Error("http add platform", "platform", p.ID, "err", err)
+			writeErr(w, http.StatusInternalServerError, err.Error())
+		}
+		return
+	}
+	s.log.Info("http platform added", "platform", added.ID)
+	writeJSON(w, http.StatusCreated, toPlatformDTO(added))
+}
+
+func (s *Server) removePlatform(c *gin.Context) {
+	w := c.Writer
+	id := c.Param("id")
+	if id == "" {
+		writeErr(w, http.StatusBadRequest, "platform id is required")
+		return
+	}
+	if err := s.mgr.RemovePlatform(id); err != nil {
+		switch {
+		case errors.Is(err, devmgr.ErrPlatformNotFound):
+			writeErr(w, http.StatusNotFound, err.Error())
+		case errors.Is(err, devmgr.ErrPlatformInUse):
+			writeErr(w, http.StatusConflict, err.Error())
+		default:
+			s.log.Error("http remove platform", "platform", id, "err", err)
+			writeErr(w, http.StatusInternalServerError, err.Error())
+		}
+		return
+	}
+	s.log.Info("http platform removed", "platform", id)
 	writeJSON(w, http.StatusOK, map[string]string{"deleted": id})
 }
 

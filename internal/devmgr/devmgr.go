@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
+	"strings"
 	"sync"
 
 	"github.com/mviruch/gb28181-relay/internal/config"
@@ -154,4 +156,87 @@ func (m *Manager) CheckPresence() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.tracker.Apply(m.mon.List())
+}
+
+var (
+	ErrDuplicatePlatform = errors.New("duplicate platform id")
+	ErrPlatformNotFound  = errors.New("platform not found")
+	ErrPlatformInvalid   = errors.New("invalid platform")
+	ErrPlatformInUse     = errors.New("platform in use")
+)
+
+// Platforms lists platforms[] from the config file on disk (with defaults
+// applied), i.e. the same set POST /api/devices resolves against.
+func (m *Manager) Platforms() ([]config.PlatformConfig, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	fileCfg, err := config.Load(m.cfgPath)
+	if err != nil {
+		return nil, fmt.Errorf("read config: %w", err)
+	}
+	return fileCfg.Platforms, nil
+}
+
+// AddPlatform validates p and appends it to platforms[] in the config file.
+// Running devices are not touched.
+func (m *Manager) AddPlatform(p config.PlatformConfig) (config.PlatformConfig, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	config.ApplyPlatformDefaults(&p)
+	if err := config.ValidatePlatform(&p); err != nil {
+		return config.PlatformConfig{}, fmt.Errorf("%w: %v", ErrPlatformInvalid, err)
+	}
+	fileCfg, err := config.Load(m.cfgPath)
+	if err != nil {
+		return config.PlatformConfig{}, fmt.Errorf("read config: %w", err)
+	}
+	if _, ok := fileCfg.Platform(p.ID); ok {
+		return config.PlatformConfig{}, fmt.Errorf("%w: %s", ErrDuplicatePlatform, p.ID)
+	}
+	if err := config.AppendPlatformToFile(m.cfgPath, p); err != nil {
+		return config.PlatformConfig{}, fmt.Errorf("persist config: %w", err)
+	}
+	return p, nil
+}
+
+// RemovePlatform deletes an unreferenced platform from platforms[] in the
+// config file. If any device (in the file or running) references it, it
+// returns ErrPlatformInUse and the list of those deviceIds; nothing is removed.
+func (m *Manager) RemovePlatform(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	fileCfg, err := config.Load(m.cfgPath)
+	if err != nil {
+		return fmt.Errorf("read config: %w", err)
+	}
+	if _, ok := fileCfg.Platform(id); !ok {
+		return fmt.Errorf("%w: %s", ErrPlatformNotFound, id)
+	}
+	refs := map[string]struct{}{}
+	for _, d := range fileCfg.Devices {
+		if d.Platform == id {
+			refs[d.DeviceID] = struct{}{}
+		}
+	}
+	for _, d := range m.rt.DeviceConfigs() {
+		if d.Platform == id {
+			refs[d.DeviceID] = struct{}{}
+		}
+	}
+	if len(refs) > 0 {
+		ids := make([]string, 0, len(refs))
+		for d := range refs {
+			ids = append(ids, d)
+		}
+		sort.Strings(ids)
+		return fmt.Errorf("%w: platform %s is referenced by devices: %s", ErrPlatformInUse, id, strings.Join(ids, ", "))
+	}
+	found, err := config.RemovePlatformFromFile(m.cfgPath, id)
+	if err != nil {
+		return fmt.Errorf("persist config: %w", err)
+	}
+	if !found {
+		return fmt.Errorf("%w: %s", ErrPlatformNotFound, id)
+	}
+	return nil
 }

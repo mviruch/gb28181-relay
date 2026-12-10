@@ -10,9 +10,12 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// devicesFile edits only the devices[] block of a YAML config as text, so
-// comments, blank lines and formatting elsewhere in the file are untouched.
+// devicesFile edits only one top-level list block (devices[] or platforms[])
+// of a YAML config as text, so comments, blank lines and formatting elsewhere
+// in the file are untouched.
 type devicesFile struct {
+	section string // top-level key of the list block, e.g. "devices"
+
 	lines    []string // without line endings
 	trailing bool     // file ended with a newline
 	nl       string
@@ -66,12 +69,16 @@ func isTopLevelKey(line string) bool {
 }
 
 func loadDevicesFile(path string) (*devicesFile, error) {
+	return loadListFile(path, "devices")
+}
+
+func loadListFile(path, section string) (*devicesFile, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
 	lines, trailing, nl := splitLines(raw)
-	f := &devicesFile{lines: lines, trailing: trailing, nl: nl}
+	f := &devicesFile{section: section, lines: lines, trailing: trailing, nl: nl}
 	if err := f.reparse(); err != nil {
 		return nil, err
 	}
@@ -95,7 +102,7 @@ func (f *devicesFile) reparse() error {
 		return fmt.Errorf("config root is not a mapping")
 	}
 	for i := 0; i+1 < len(root.Content); i += 2 {
-		if root.Content[i].Value != "devices" {
+		if root.Content[i].Value != f.section {
 			continue
 		}
 		f.keyIdx = root.Content[i].Line - 1
@@ -108,7 +115,7 @@ func (f *devicesFile) reparse() error {
 		case val.Kind == yaml.ScalarNode && val.Tag == "!!null":
 			f.seq = &yaml.Node{Kind: yaml.SequenceNode}
 		default:
-			return fmt.Errorf("devices must be a block list")
+			return fmt.Errorf("%s must be a block list", f.section)
 		}
 	}
 	if f.seq != nil {
@@ -181,12 +188,12 @@ func isDashAt(line string, indent int) bool {
 	return t == "-" || strings.HasPrefix(t, "- ")
 }
 
-func nodeDeviceID(item *yaml.Node) string {
+func nodeField(item *yaml.Node, key string) string {
 	if item.Kind != yaml.MappingNode {
 		return ""
 	}
 	for i := 0; i+1 < len(item.Content); i += 2 {
-		if item.Content[i].Value == "deviceId" {
+		if item.Content[i].Value == key {
 			return item.Content[i+1].Value
 		}
 	}
@@ -220,9 +227,9 @@ func quoteStrings(n *yaml.Node) {
 	}
 }
 
-func renderDeviceItem(dev DeviceConfig, indent int) ([]string, error) {
+func renderItem(v any, indent int) ([]string, error) {
 	var node yaml.Node
-	if err := node.Encode(dev); err != nil {
+	if err := node.Encode(v); err != nil {
 		return nil, err
 	}
 	quoteStrings(&node)
@@ -253,16 +260,21 @@ func (f *devicesFile) insertLines(at int, ins []string) {
 
 // AppendDevice adds dev as the last item of devices[].
 func (f *devicesFile) AppendDevice(dev DeviceConfig) error {
-	item, err := renderDeviceItem(dev, f.itemIndent())
+	item, err := renderItem(dev, f.itemIndent())
 	if err != nil {
 		return err
 	}
+	return f.appendItem(item)
+}
+
+// appendItem adds pre-rendered item lines as the last item of the section list.
+func (f *devicesFile) appendItem(item []string) error {
 	if f.keyIdx < 0 {
 		// no devices key: add one at the end
 		if len(f.lines) > 0 && !isBlank(f.lines[len(f.lines)-1]) {
 			f.lines = append(f.lines, "")
 		}
-		f.lines = append(f.lines, "devices:")
+		f.lines = append(f.lines, f.section+":")
 		f.lines = append(f.lines, item...)
 		f.trailing = true
 		return f.reparse()
@@ -291,13 +303,13 @@ func (f *devicesFile) AppendDevice(dev DeviceConfig) error {
 	return f.reparse()
 }
 
-// RemoveDevice deletes the devices[] item with deviceId. Returns false if absent.
-func (f *devicesFile) RemoveDevice(deviceID string) bool {
+// RemoveItem deletes the list item whose key field equals id. Returns false if absent.
+func (f *devicesFile) RemoveItem(key, id string) bool {
 	if f.seq == nil {
 		return false
 	}
 	for k, it := range f.seq.Content {
-		if nodeDeviceID(it) != deviceID {
+		if nodeField(it, key) != id {
 			continue
 		}
 		sp := f.itemSpans[k]
@@ -362,7 +374,7 @@ func RemoveDeviceFromFile(path string, deviceID string) (found bool, err error) 
 	if err != nil {
 		return false, err
 	}
-	if !f.RemoveDevice(deviceID) {
+	if !f.RemoveItem("deviceId", deviceID) {
 		return false, nil
 	}
 	return true, commitDevicesFile(path, f)
@@ -374,4 +386,35 @@ func commitDevicesFile(path string, f *devicesFile) error {
 		return fmt.Errorf("edited config would be invalid: %w", err)
 	}
 	return WriteFileAtomic(path, data)
+}
+
+// AppendPlatformToFile appends p to platforms[] in the YAML file at path,
+// editing only that block (comments and other sections are preserved byte for
+// byte). The result is validated with Parse before it replaces the file.
+func AppendPlatformToFile(path string, p PlatformConfig) error {
+	f, err := loadListFile(path, "platforms")
+	if err != nil {
+		return err
+	}
+	item, err := renderItem(p, f.itemIndent())
+	if err != nil {
+		return err
+	}
+	if err := f.appendItem(item); err != nil {
+		return err
+	}
+	return commitDevicesFile(path, f)
+}
+
+// RemovePlatformFromFile removes the platforms[] item with the given id.
+// found is false if the file has no such platform (file untouched).
+func RemovePlatformFromFile(path string, id string) (found bool, err error) {
+	f, err := loadListFile(path, "platforms")
+	if err != nil {
+		return false, err
+	}
+	if !f.RemoveItem("id", id) {
+		return false, nil
+	}
+	return true, commitDevicesFile(path, f)
 }

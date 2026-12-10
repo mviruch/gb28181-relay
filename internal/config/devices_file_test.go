@@ -93,7 +93,7 @@ other:`, 1)
 
 func TestRemoveDevice_MiddleAndLast(t *testing.T) {
 	out := edit(t, sample, func(f *devicesFile) {
-		if !f.RemoveDevice("A") {
+		if !f.RemoveItem("deviceId", "A") {
 			t.Fatal("A not found")
 		}
 	})
@@ -106,7 +106,7 @@ func TestRemoveDevice_MiddleAndLast(t *testing.T) {
 		}
 	}
 	out2 := edit(t, out, func(f *devicesFile) {
-		if !f.RemoveDevice("B") {
+		if !f.RemoveItem("deviceId", "B") {
 			t.Fatal("B not found")
 		}
 	})
@@ -156,7 +156,7 @@ func TestAppendRemove_ExampleConfig(t *testing.T) {
 	})
 	t.Log("\n" + out)
 	out2 := edit(t, out, func(f *devicesFile) {
-		if !f.RemoveDevice("34020000001320000001") || !f.RemoveDevice("34020000001320000002") {
+		if !f.RemoveItem("deviceId", "34020000001320000001") || !f.RemoveItem("deviceId", "34020000001320000002") {
 			t.Fatal("remove failed")
 		}
 	})

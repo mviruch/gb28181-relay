@@ -246,3 +246,150 @@ func TestAdd_PersistFailureLeavesMemoryUnchanged(t *testing.T) {
 		t.Fatal("memory changed although persist failed")
 	}
 }
+
+func readCfg(t *testing.T, e *env) string {
+	t.Helper()
+	b, err := os.ReadFile(e.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+const newPlat = `{"id":"p2","host":"10.0.0.2","port":15060,"serverId":"35020000002000000001","transport":"tcp","password":"p2-secret"}`
+
+func TestPlatforms_ListNoPassword(t *testing.T) {
+	e := setup(t)
+	code, body := do(t, "GET", e.srv.URL+"/api/platforms", "")
+	if code != 200 {
+		t.Fatalf("code %d body %s", code, body)
+	}
+	if strings.Contains(strings.ToLower(body), "password") || strings.Contains(body, "platform-secret") {
+		t.Fatalf("password leaked: %s", body)
+	}
+	var out struct {
+		Platforms []map[string]any `json:"platforms"`
+	}
+	if err := json.Unmarshal([]byte(body), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Platforms) != 1 || out.Platforms[0]["id"] != "p1" {
+		t.Fatalf("platforms: %s", body)
+	}
+	for _, k := range []string{"id", "host", "port", "serverId", "domain", "transport", "expires", "keepalive"} {
+		if _, ok := out.Platforms[0][k]; !ok {
+			t.Fatalf("missing %s in %s", k, body)
+		}
+	}
+	if out.Platforms[0]["port"] != float64(5060) || out.Platforms[0]["domain"] != "3402000000" {
+		t.Fatalf("defaults not applied: %s", body)
+	}
+}
+
+func TestPlatforms_AddAppearsInListFileAndUsableByDevice(t *testing.T) {
+	e := setup(t)
+	code, body := do(t, "POST", e.srv.URL+"/api/platforms", newPlat)
+	if code != 201 {
+		t.Fatalf("code %d body %s", code, body)
+	}
+	if strings.Contains(body, "secret") || strings.Contains(strings.ToLower(body), "password") {
+		t.Fatalf("password leaked: %s", body)
+	}
+	if !strings.Contains(body, `"domain":"3502000000"`) {
+		t.Fatalf("domain default missing: %s", body)
+	}
+	_, body = do(t, "GET", e.srv.URL+"/api/platforms", "")
+	if !strings.Contains(body, `"id":"p2"`) {
+		t.Fatalf("list missing p2: %s", body)
+	}
+	raw := readCfg(t, e)
+	for _, keep := range []string{"# header comment", "# devices comment", `password: "p2-secret"`, `id: "p1"`} {
+		if !strings.Contains(raw, keep) {
+			t.Fatalf("lost/missing %q:\n%s", keep, raw)
+		}
+	}
+	cfg, err := config.Load(e.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Platforms) != 2 || cfg.Platforms[1].ID != "p2" || cfg.Platforms[1].Transport != "tcp" {
+		t.Fatalf("reload: %+v", cfg.Platforms)
+	}
+	// a device added afterwards can reference the new platform
+	dev := `{"deviceId":"D9","platform":"p2","vid":9,"channels":[{"channelId":"c1","camera":"camera_rear"}]}`
+	if code, body := do(t, "POST", e.srv.URL+"/api/devices", dev); code != 201 {
+		t.Fatalf("device on new platform: %d %s", code, body)
+	}
+	cfg, _ = config.Load(e.cfg)
+	if cfg.Devices[len(cfg.Devices)-1].SIP.Host != "10.0.0.2" {
+		t.Fatalf("device not resolved against p2: %+v", cfg.Devices)
+	}
+}
+
+func TestPlatforms_AddDuplicateAndInvalid(t *testing.T) {
+	e := setup(t)
+	before := readCfg(t, e)
+	dup := `{"id":"p1","host":"h","serverId":"34020000002000000001"}`
+	if code, _ := do(t, "POST", e.srv.URL+"/api/platforms", dup); code != 409 {
+		t.Fatalf("dup: want 409 got %d", code)
+	}
+	for _, bad := range []string{
+		`{"host":"h","serverId":"s1234567890"}`,
+		`{"id":"p3","serverId":"s1234567890"}`,
+		`{"id":"p3","host":"h"}`,
+		`{"id":"p3","host":"h","serverId":"s1234567890","transport":"sctp"}`,
+		`{"id":"p3","host":"h","serverId":"s1234567890","port":"5060"}`,
+		`not json`,
+	} {
+		if code, body := do(t, "POST", e.srv.URL+"/api/platforms", bad); code != 400 {
+			t.Fatalf("bad %s: want 400 got %d %s", bad, code, body)
+		}
+	}
+	if readCfg(t, e) != before {
+		t.Fatal("file changed on rejected add")
+	}
+}
+
+func TestPlatforms_DeleteUnreferenced(t *testing.T) {
+	e := setup(t)
+	if code, body := do(t, "POST", e.srv.URL+"/api/platforms", newPlat); code != 201 {
+		t.Fatalf("add: %d %s", code, body)
+	}
+	if code, body := do(t, "DELETE", e.srv.URL+"/api/platforms/p2", ""); code != 200 {
+		t.Fatalf("delete: %d %s", code, body)
+	}
+	_, body := do(t, "GET", e.srv.URL+"/api/platforms", "")
+	if strings.Contains(body, `"p2"`) {
+		t.Fatalf("p2 still listed: %s", body)
+	}
+	raw := readCfg(t, e)
+	if strings.Contains(raw, "p2") {
+		t.Fatalf("p2 still in file:\n%s", raw)
+	}
+	for _, keep := range []string{"# header comment", "# devices comment", `id: "p1"`, `deviceId: "D1"`} {
+		if !strings.Contains(raw, keep) {
+			t.Fatalf("lost %q:\n%s", keep, raw)
+		}
+	}
+	if code, _ := do(t, "DELETE", e.srv.URL+"/api/platforms/p2", ""); code != 404 {
+		t.Fatalf("second delete: want 404 got %d", code)
+	}
+}
+
+func TestPlatforms_DeleteReferencedRejected(t *testing.T) {
+	e := setup(t)
+	before := readCfg(t, e)
+	code, body := do(t, "DELETE", e.srv.URL+"/api/platforms/p1", "")
+	if code != 409 {
+		t.Fatalf("want 409 got %d %s", code, body)
+	}
+	if !strings.Contains(body, "D1") {
+		t.Fatalf("409 should name referencing device: %s", body)
+	}
+	if readCfg(t, e) != before {
+		t.Fatal("file changed on rejected delete")
+	}
+	if !e.rt.HasDevice("D1") {
+		t.Fatal("device removed")
+	}
+}
