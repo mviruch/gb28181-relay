@@ -3,12 +3,16 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
+	"github.com/go-co-op/gocron/v2"
 	"github.com/mviruch/gb28181-relay/internal/config"
+	"github.com/mviruch/gb28181-relay/internal/monitor"
 	"github.com/mviruch/gb28181-relay/internal/sipua"
 )
 
@@ -44,9 +48,31 @@ func main() {
 		"devices", len(cfg.Devices),
 		"zlm", cfg.ZLM.API,
 	)
-	if err := rt.Start(ctx); err != nil && err != context.Canceled {
-		log.Error("runtime stopped", "err", err)
-		os.Exit(1)
+
+	m := monitor.New()
+	for _, dev := range cfg.Devices {
+		m.AddVehicle(fmt.Sprintf("%03d", dev.Vid))
 	}
+	m.Connect()
+
+	go func() {
+		if err := rt.Start(ctx); err != nil && err != context.Canceled {
+			log.Error("runtime stopped", "err", err)
+			os.Exit(1)
+		}
+	}()
+
+	s, err := gocron.NewScheduler(
+		gocron.WithLocation(time.Local), // 设置时区
+		gocron.WithLogger(log),
+		gocron.WithGlobalJobOptions(gocron.WithContext(ctx)),
+	)
+	s.NewJob(gocron.DurationJob(time.Second*10), gocron.NewTask(job))
+	s.Start()
+
 	log.Info("gb28181-relay stopped")
+}
+
+func job() {
+
 }
